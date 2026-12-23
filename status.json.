@@ -1,0 +1,7 @@
+{
+  "battery": 93,
+  "grid": true,
+  "boiler": false,
+  "load": 234,
+  "timeLeft": "~28 год"
+}
