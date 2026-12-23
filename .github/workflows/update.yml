@@ -27,15 +27,17 @@ jobs:
         env:
           SMARTESS_USER: ${{ secrets.SMARTESS_USER }}
           SMARTESS_PASS: ${{ secrets.SMARTESS_PASS }}
+          EWELINK_EMAIL: ${{ secrets.EWELINK_EMAIL }}
+          EWELINK_PASS: ${{ secrets.EWELINK_PASS }}
+          EWELINK_REGION: ${{ secrets.EWELINK_REGION }}
+          EWELINK_DEVICE_ID: ${{ secrets.EWELINK_DEVICE_ID }}
         run: |
           python - <<'EOF'
-          import hashlib, json, os, time, requests
+          import hashlib, json, os, time, urllib.parse, requests
 
           user = os.environ.get("SMARTESS_USER", "").strip()
           pwd = os.environ.get("SMARTESS_PASS", "")
           path = "status.json."
-
-          print("SECRETS CHECK:", "user_len=", len(user), "pwd_len=", len(pwd))
 
           def sha1(s):
               return hashlib.sha1(s.encode("utf-8")).hexdigest()
@@ -44,44 +46,40 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   data = json.load(f)
           except Exception:
-              data = {"battery": 0, "grid": False, "boiler": False, "load": 0, "timeLeft": "немає зв'язку"}
+              data = {
+                  "battery": 0,
+                  "grid": False,
+                  "boiler": False,
+                  "load": 0,
+                  "timeLeft": "немає зв'язку",
+              }
 
           pwd_sha1 = sha1(pwd)
-          keys = ["bnrl_frRFjjf8", "web", "app"]
-          endpoints = [
-              "http://api.dessmonitor.com/public/",
-              "https://api.dessmonitor.com/public/",
-          ]
+          keys = ["bnrl_frRFjjf8"]
+          usr_enc = urllib.parse.quote(user, safe="")
 
           authed = None
-          for base in endpoints:
-              for key in keys:
+          for key in keys:
+              for u_label, u_val in [("raw", user), ("enc", usr_enc)]:
                   salt = str(int(time.time() * 1000))
-                  sign = sha1(salt + pwd_sha1 + "&action=authSource&usr=" + user + "&company-key=" + key)
-                  params = {
-                      "sign": sign,
-                      "salt": salt,
-                      "action": "authSource",
-                      "usr": user,
-                      "company-key": key,
-                  }
+                  action_str = f"&action=authSource&usr={u_val}&source=1&company-key={key}"
+                  sign = sha1(salt + pwd_sha1 + action_str)
+                  url = f"http://api.dessmonitor.com/public/?sign={sign}&salt={salt}{action_str}"
                   try:
-                      r = requests.get(base, params=params, timeout=15).json()
-                      err = r.get("err")
-                      print(f"TRY {base} key={key} -> err={err} desc={r.get('desc')}")
-                      if err == 0 and r.get("dat"):
-                          authed = (base, r["dat"])
+                      r = requests.get(url, timeout=15).json()
+                      print(f"TRY key={key} usr={u_label} -> err={r.get('err')} desc={r.get('desc')}")
+                      if r.get("err") == 0 and r.get("dat"):
+                          authed = r["dat"]
                           break
                   except Exception as e:
-                      print(f"EXC {base} key={key}:", e)
+                      print(f"EXC key={key} usr={u_label}:", e)
               if authed:
                   break
 
           if authed:
-              base, dat = authed
-              print("AUTH OK, keys in dat:", list(dat.keys()))
+              print("AUTH OK! dat keys:", list(authed.keys()))
           else:
-              print("SMARTESS AUTH FAILED ON ALL COMBOS; keeping existing status.json.")
+              print("AUTH FAILED; keeping existing status.json.")
 
           with open(path, "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
