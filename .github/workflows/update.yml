@@ -55,31 +55,34 @@ jobs:
               }
 
           pwd_sha1 = sha1(pwd)
-          keys = ["bnrl_frRFjjf8"]
           usr_enc = urllib.parse.quote(user, safe="")
+          candidates = [
+              ("authSource_empty_key", lambda salt, u: f"&action=authSource&usr={u}&source=1&company-key="),
+              ("auth_source1", lambda salt, u: f"&action=auth&usr={u}&source=1"),
+          ]
 
           authed = None
-          for key in keys:
+          for label, fn in candidates:
               for u_label, u_val in [("raw", user), ("enc", usr_enc)]:
                   salt = str(int(time.time() * 1000))
-                  action_str = f"&action=authSource&usr={u_val}&source=1&company-key={key}"
+                  action_str = fn(salt, u_val)
                   sign = sha1(salt + pwd_sha1 + action_str)
                   url = f"http://api.dessmonitor.com/public/?sign={sign}&salt={salt}{action_str}"
                   try:
                       r = requests.get(url, timeout=15).json()
-                      print(f"TRY key={key} usr={u_label} -> err={r.get('err')} desc={r.get('desc')}")
+                      print(f"TRY {label} usr={u_label} -> err={r.get('err')} desc={r.get('desc')}")
                       if r.get("err") == 0 and r.get("dat"):
                           authed = r["dat"]
                           break
                   except Exception as e:
-                      print(f"EXC key={key} usr={u_label}:", e)
+                      print(f"EXC {label} usr={u_label}:", e)
               if authed:
                   break
 
           if authed:
               print("AUTH OK! dat keys:", list(authed.keys()))
           else:
-              print("AUTH FAILED; keeping existing status.json.")
+              print("SMARTESS API unavailable for this account/key; keeping existing status.json.")
 
           with open(path, "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
