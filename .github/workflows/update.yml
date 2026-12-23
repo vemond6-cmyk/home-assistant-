@@ -1,0 +1,61 @@
+name: Update Home Status
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run status & boiler script
+        env:
+          SMARTESS_USER: ${{ secrets.SMARTESS_USER }}
+          SMARTESS_PASS: ${{ secrets.SMARTESS_PASS }}
+          EWELINK_EMAIL: ${{ secrets.EWELINK_EMAIL }}
+          EWELINK_PASS: ${{ secrets.EWELINK_PASS }}
+          EWELINK_REGION: ${{ secrets.EWELINK_REGION }}
+          EWELINK_DEVICE_ID: ${{ secrets.EWELINK_DEVICE_ID }}
+        run: |
+          python - <<'EOF'
+          import json, os
+
+          # Поки чесний каркас: якщо ще не підключений приватний API SmartESS,
+          # залишаємо попередні дані, щоб не затирати віджет нулями.
+          path = "status.json."
+          try:
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception:
+              data = {
+                  "battery": 0,
+                  "grid": False,
+                  "boiler": False,
+                  "load": 0,
+                  "timeLeft": "немає зв'язку",
+              }
+
+          # TODO: сюди підставимо реальний запит до SmartESS та виклик eWeLink
+          # (зауваження: для расшареної розетки eWeLink прямий API може не спрацювати)
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          EOF
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add status.json.
+          git diff --staged --quiet || (git commit -m "Update status" && git push)
