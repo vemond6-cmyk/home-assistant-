@@ -27,10 +27,6 @@ jobs:
         env:
           SMARTESS_USER: ${{ secrets.SMARTESS_USER }}
           SMARTESS_PASS: ${{ secrets.SMARTESS_PASS }}
-          EWELINK_EMAIL: ${{ secrets.EWELINK_EMAIL }}
-          EWELINK_PASS: ${{ secrets.EWELINK_PASS }}
-          EWELINK_REGION: ${{ secrets.EWELINK_REGION }}
-          EWELINK_DEVICE_ID: ${{ secrets.EWELINK_DEVICE_ID }}
         run: |
           python - <<'EOF'
           import hashlib, json, os, time, requests
@@ -39,6 +35,8 @@ jobs:
           pwd = os.environ.get("SMARTESS_PASS", "")
           path = "status.json."
 
+          print("SECRETS CHECK:", "user_len=", len(user), "pwd_len=", len(pwd))
+
           def sha1(s):
               return hashlib.sha1(s.encode("utf-8")).hexdigest()
 
@@ -46,97 +44,44 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   data = json.load(f)
           except Exception:
-              data = {
-                  "battery": 0,
-                  "grid": False,
-                  "boiler": False,
-                  "load": 0,
-                  "timeLeft": "немає зв'язку",
-              }
+              data = {"battery": 0, "grid": False, "boiler": False, "load": 0, "timeLeft": "немає зв'язку"}
 
-          company_key = "bnrl_frRFjjf8"
           pwd_sha1 = sha1(pwd)
-          authed = None
+          keys = ["bnrl_frRFjjf8", "web", "app"]
+          endpoints = [
+              "http://api.dessmonitor.com/public/",
+              "https://api.dessmonitor.com/public/",
+          ]
 
-          for action in ("authSource", "auth"):
-              salt = str(int(time.time() * 1000))
-              if action == "authSource":
-                  sign = sha1(
-                      salt
-                      + pwd_sha1
-                      + "&action=authSource&usr="
-                      + user
-                      + "&company-key="
-                      + company_key
-                  )
+          authed = None
+          for base in endpoints:
+              for key in keys:
+                  salt = str(int(time.time() * 1000))
+                  sign = sha1(salt + pwd_sha1 + "&action=authSource&usr=" + user + "&company-key=" + key)
                   params = {
                       "sign": sign,
                       "salt": salt,
                       "action": "authSource",
                       "usr": user,
-                      "company-key": company_key,
+                      "company-key": key,
                   }
-              else:
-                  sign = sha1(salt + pwd_sha1 + "&action=auth&usr=" + user)
-                  params = {
-                      "sign": sign,
-                      "salt": salt,
-                      "action": "auth",
-                      "usr": user,
-                  }
-              try:
-                  r = requests.get(
-                      "http://api.dessmonitor.com/public/",
-                      params=params,
-                      timeout=15,
-                  ).json()
-                  print(f"AUTH TRY [{action}]:", r.get("err"), r.get("desc"))
-                  if r.get("err") == 0 and r.get("dat"):
-                      authed = r["dat"]
-                      break
-              except Exception as e:
-                  print(f"AUTH EXC [{action}]:", e)
+                  try:
+                      r = requests.get(base, params=params, timeout=15).json()
+                      err = r.get("err")
+                      print(f"TRY {base} key={key} -> err={err} desc={r.get('desc')}")
+                      if err == 0 and r.get("dat"):
+                          authed = (base, r["dat"])
+                          break
+                  except Exception as e:
+                      print(f"EXC {base} key={key}:", e)
+              if authed:
+                  break
 
           if authed:
-              token = authed.get("token", "")
-              secret = authed.get("secret", "")
-              base_url = (
-                  authed.get("api_url")
-                  or authed.get("url")
-                  or "http://api.dessmonitor.com/public/"
-              )
-              if not base_url.endswith("/"):
-                  base_url += "/"
-              if not base_url.endswith("public/"):
-                  base_url += "public/"
-
-              salt2 = str(int(time.time() * 1000))
-              sign2 = sha1(salt2 + secret + token + "&action=queryDeviceCtrl")
-              r2 = requests.get(
-                  base_url,
-                  params={
-                      "sign": sign2,
-                      "salt": salt2,
-                      "token": token,
-                      "action": "queryDeviceCtrl",
-                  },
-                  timeout=15,
-              ).json()
-              print("DEVICES ERR:", r2.get("err"), r2.get("desc"))
-              if r2.get("err") != 0:
-                  salt3 = str(int(time.time() * 1000))
-                  sign3 = sha1(salt3 + secret + token + "&action=queryCollectors")
-                  r3 = requests.get(
-                      base_url,
-                      params={
-                          "sign": sign3,
-                          "salt": salt3,
-                          "token": token,
-                          "action": "queryCollectors",
-                      },
-                      timeout=15,
-                  ).json()
-                  print("COLLECTORS ERR:", r3.get("err"), r3.get("desc"))
+              base, dat = authed
+              print("AUTH OK, keys in dat:", list(dat.keys()))
+          else:
+              print("SMARTESS AUTH FAILED ON ALL COMBOS; keeping existing status.json.")
 
           with open(path, "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)
